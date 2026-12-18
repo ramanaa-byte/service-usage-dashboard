@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>Service operations</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f3;color:#172e29;font:16px/1.5 system-ui}main{max-width:1100px;margin:auto;padding:36px 4vw}header,.cards,.heading{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}h1{font-size:clamp(32px,5vw,58px);letter-spacing:-.06em;margin:0}h2{font-size:19px;margin:0 0 10px}small,summary{color:#49635b}select{padding:9px;border-radius:6px}article,section,details{background:white;border:1px solid #d4ded8;border-radius:12px;padding:20px;margin:12px 0}.cards{align-items:stretch;gap:12px}.cards article{flex:1;min-width:175px;margin:0}strong{display:block;font-size:32px}.alert{border-left:5px solid #c68222;background:#fff8e9}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{text-align:right;padding:8px;border-bottom:1px solid #ddd}td:first-child,th:first-child{text-align:left}.scroll{overflow:auto}.bars{display:flex;height:140px;gap:3px;align-items:end;border-bottom:1px solid #79948a}.bar{flex:1;background:#227562;min-width:2px}.partial{background:repeating-linear-gradient(45deg,#bd741b 0 3px,#ffe2a3 3px 6px);border:1px solid #935910}.axis{display:flex;justify-content:space-between}summary{cursor:pointer}
+</style>
+<main><header><div><small id="date"></small><h1>Service operations</h1></div><label>Service <select id="filter"><option value="">All services</option></select></label></header><div id="content" aria-live="polite">Loading usage…</div></main>
+<script>
+const filter=document.querySelector('#filter'), content=document.querySelector('#content');
+const format=(v, digits=0)=>v==null?'—':v.toLocaleString('en-US',{minimumFractionDigits:digits,maximumFractionDigits:digits});
+const dayLabel=d=>new Date(d+'T00:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'});
+function gaps(d){
+ return [d.missing.length?d.missing.join(', ')+' missing':'',d.invalid_cost?'cost unavailable':''].filter(Boolean).join(', ');
+}
+function trend(days,key,title,unit){
+ const max=Math.max(...days.map(d=>d[key]||0));
+ const bars=days.map(d=>{
+ const label=dayLabel(d.date)+' · '+format(d[key],key==='rate'?2:0)+unit+' '+d.missing.join(', ');
+ return '<span class="bar '+(d.missing.length?'partial':'')+'" title="'+label+'" aria-label="'+label+'" style="height:'+Math.max(2,(d[key]||0)/max*100)+'%"></span>';
+ }).join('');
+ return '<section><h2>'+title+'</h2><small>Daily values · peak '+format(max,key==='rate'?2:0)+unit+'</small><div class="bars">'+bars+'</div><small class="axis"><span>'+dayLabel(days[0].date)+'</span><span>'+dayLabel(days.at(-1).date)+'</span></small>'+days.filter(d=>d.missing.length).map(d=>'<small>Striped bar · '+dayLabel(d.date)+' incomplete · '+gaps(d)+'</small>').join('')+'</section>';
+}
+async function render(){
+ const service=filter.value;
+ try{
+ const response=await fetch('/api/usage'+(service?'?service='+encodeURIComponent(service):''));
+ if(!response.ok)throw Error();
+ const d=await response.json();
+ if(service!==filter.value)return;
+ if(filter.length===1)d.services.forEach(s=>filter.add(new Option(s,s)));
+ document.querySelector('#date').textContent='Daily review / '+d.latest;
+ const days=d.daily,t=days.at(-1),prior=days.find(v=>Date.parse(t.date)-Date.parse(v.date)===7*86400000);
+ const suffix=service?' for '+service:'';
+ const card=(label,value,note)=>'<article><small>'+label+'</small><strong>'+value+'</strong><small>'+note+'</small></article>';
+ const compare=(key,unit,n)=>prior?'Last week · '+format(prior[key],n)+unit:'';
+ const coverage=days.filter(v=>gaps(v)).map(v=>dayLabel(v.date)+' · '+gaps(v)).join('<br>');
+ const alerts=d.alerts.map(a=>a.service+' '+a.metric+' rose '+(a.baseline?format((a.current/a.baseline-1)*100)+'%':'from zero')+'.').join(' ');
+ const rows=d.rows.filter(r=>r.date===d.latest).sort((a,b)=>b.errors-a.errors);
+ content.innerHTML='<section class="alert"><h2>'+ (alerts?'Getting worse':'No deterioration flagged')+'</h2>'+alerts+' <small>Latest 3 days compared with the preceding 7.</small></section><div class="cards">'+
+ card('Error rate'+suffix,format(t.rate,2)+'%',compare('rate','%',2))+
+ card(service?'P95'+suffix:'Slowest P95',format(t.p95)+' ms',(t.slowest||'')+' · '+compare('p95',' ms',0))+
+ card('Daily cost'+suffix,'$'+format(t.cost,2),compare('cost',' USD',2)+(coverage?'<br>Incomplete history<br>'+coverage:''))+'</div>'+
+ trend(days,'rate','Error rate'+suffix,'%')+trend(days,'p95',service?'Daily P95'+suffix:'Highest daily service P95',' ms')+
+ '<section class="scroll"><h2>Latest service breakdown</h2><table><tr><th>Service</th><th>Requests</th><th>Errors</th><th>Error rate</th><th>P95 (ms)</th><th>USD</th></tr>'+
+ rows.map(r=>'<tr>'+[r.service,format(r.requests),format(r.errors),format(100*r.errors/r.requests,2)+'%',format(r.p95_ms),format(r.cost_usd,2)].map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</table></section>'+
+ '<details><summary>'+d.affected+' source records cleaned or flagged · all services</summary>'+d.issues.map(i=>'<p>#'+i.row+' · '+i.date+' · '+i.service+' · '+i.reason+'</p>').join('')+'</details>';
+ }catch{content.textContent='Could not load usage. Refresh to retry.'}
+}
+filter.onchange=render;render();
+</script></html>
